@@ -1307,6 +1307,13 @@ function checkAlerts() {
     }
     const st = await fetch(PUSH + "/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sub: sub.toJSON() }) }).then(x => x.json()).catch(() => ({}));
     const code = st.last && st.last.status;
+    if (code >= 200 && code < 300) {
+      row(null, "Apple/Google accepted the test alert. Did a “Test alert” notification just appear on this phone?");
+      paint(`<p style="display:flex;gap:8px"><button class="btn primary" id="chkYes">Yes, I saw it</button><button class="btn" id="chkNo">No</button></p>`);
+      const ans = await new Promise(res => { $("#chkYes", box).onclick = () => res(true); $("#chkNo", box).onclick = () => res(false); });
+      rows.pop();
+      if (ans) { row(true, "Test alert arrived on this phone"); row(true, "Alerts are working", "To test the lock screen: tap <b>Send a test alert</b>, then lock your phone right away. It arrives in about 10 seconds. If it doesn't show while locked: iPhone Settings → Notifications → Easy Keto Carnivore → turn on <b>Lock Screen</b>, <b>Banners</b> and <b>Sounds</b>, set Notification Delivery to <b>Immediate</b>, and check that no Focus mode is on."); return paint(); }
+    }
     const why = code === 403 || code === 401 ? "Apple/Google rejected the server's key (" + code + "). Run <b>setup-push.ps1</b> again on your computer, then tap Repair on the phone." : code >= 200 && code < 300 ? "The server sent it and Apple/Google accepted it, but it didn't reach the app. Tap Repair. If it still fails, restart the phone." : code ? "Apple/Google answered " + code + ". Tap Repair and try again." : "The server hasn't sent it yet. Tap Repair and try again.";
     row(false, "The test alert didn't arrive", why);
     paint(`<p><button class="btn primary" id="chkFix">Repair</button></p>`);
@@ -1318,12 +1325,13 @@ function checkAlerts() {
 async function pushTest() {
   const sub = await pushSub();
   if (!sub) return enablePush();
-  const r = await fetch(PUSH + "/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sub: sub.toJSON() }) }).catch(() => null);
-  toast(r && r.ok ? "Test alert on its way. Lock your phone to see it." : "Couldn't reach the alert server");
+  const r = await fetch(PUSH + "/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sub: sub.toJSON(), delay: 10000 }) }).catch(() => null);
+  toast(r && r.ok ? "Lock your phone now. The test alert arrives in about 10 seconds." : "Couldn't reach the alert server");
 }
 if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => {
   if (e.data && e.data.type === "timer-pushed") { if (testWait && String(e.data.id).startsWith("test-")) testWait(true); const t = T.find(x => String(x.id) === String(e.data.id)); if (t) { t.notified = true; save(); } }
 });
+try { navigator.serviceWorker && navigator.serviceWorker.startMessages && navigator.serviceWorker.startMessages(); } catch (e) {}   // Safari queues service-worker messages until this is called
 // If the phone dropped the subscription (or notifications were turned off), stop pretending alerts are on.
 if (S.pushOn) pushSub().then(sub => { if (!sub || Notification.permission !== "granted") { S.pushOn = false; save(); } }).catch(() => {});
 

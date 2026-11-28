@@ -117,7 +117,8 @@ export class TimerStore {
     } else if (path === "/cancel") {
       delete timers[String(b.id || "")];
     } else if (path === "/test") {
-      timers["test-" + Date.now()] = { end: Date.now() + 2000, label: "Test alert: timer alerts are working ✓" };
+      const wait = Math.min(Math.max(Number(b.delay) || 2000, 1000), 30000);           // the app asks for ~10 s so you can lock the phone first
+      timers["test-" + Date.now()] = { end: Date.now() + wait, label: "Test alert: timer alerts are working ✓" };
     }
     await this.ctx.storage.put("timers", timers);
     await this.arm(timers);
