@@ -63,7 +63,7 @@ export default {
       return new Response(res.body, { status: res.status, headers: { "Content-Type": "application/json", ...cors } });
     }
     if (!allowed) return json({ error: "origin not allowed" }, 403);
-    if (req.method !== "POST" || !["/schedule", "/cancel", "/test", "/sync", "/sync/delete", "/inbox/take"].includes(url.pathname)) return json({ error: "not found" }, 404);
+    if (req.method !== "POST" || !["/schedule", "/cancel", "/test", "/status", "/sync", "/sync/delete", "/inbox/take"].includes(url.pathname)) return json({ error: "not found" }, 404);
 
     let body;
     try { body = await req.json(); } catch { return json({ error: "bad json" }, 400); }
@@ -97,6 +97,12 @@ export class TimerStore {
   async fetch(req) {
     const path = new URL(req.url).pathname;
     const b = await req.json();
+    // Apple/Google said this phone's push address is gone: tell the app so it can sign up again.
+    if (await this.ctx.storage.get("dead")) return this.reply({ error: "subscription expired", expired: true }, 410);
+    if (path === "/status") {
+      const timers = (await this.ctx.storage.get("timers")) || {};
+      return this.reply({ ok: true, pending: Object.keys(timers).length, last: (await this.ctx.storage.get("last")) || null });
+    }
     const timers = (await this.ctx.storage.get("timers")) || {};
     await this.ctx.storage.put("sub", b.sub);                     // keep the latest subscription keys
 
@@ -119,6 +125,7 @@ export class TimerStore {
   }
 
   async alarm() {
+    if (await this.ctx.storage.get("dead")) { await this.ctx.storage.deleteAll(); return; }   // 30 days later: clean up
     const timers = (await this.ctx.storage.get("timers")) || {};
     const sub = await this.ctx.storage.get("sub");
     const now = Date.now();
@@ -128,8 +135,11 @@ export class TimerStore {
       if (!sub) continue;
       const payload = JSON.stringify({ title: t.title || "⏰ Timer done", body: t.label, tag: "timer-" + id.replace(/^test-.*/, "test"), id, url: t.url || undefined });
       const status = await sendPush(sub, payload, this.env).catch(e => { console.log("push error", String(e)); return 0; });
-      if (status === 404 || status === 410) {                    // phone unsubscribed: forget everything
+      await this.ctx.storage.put("last", { status, at: Date.now(), test: id.startsWith("test-") });
+      if (status === 404 || status === 410) {                    // phone unsubscribed: forget it, remember it's dead for 30 days
         await this.ctx.storage.deleteAll();
+        await this.ctx.storage.put("dead", true);
+        await this.ctx.storage.setAlarm(Date.now() + 30 * 864e5);
         return;
       }
     }
@@ -140,7 +150,7 @@ export class TimerStore {
   async arm(timers) {
     const ends = Object.values(timers).map(t => t.end);
     if (ends.length) await this.ctx.storage.setAlarm(Math.min(...ends));
-    else { await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll(); }
+    else { await this.ctx.storage.deleteAlarm(); await this.ctx.storage.delete("timers"); }
   }
 
   reply(obj, status = 200) { return new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } }); }
@@ -251,7 +261,7 @@ async function vapidAuth(endpoint, env) {
   const jwk = JSON.parse(env.VAPID_PRIVATE_JWK);
   const key = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", d: jwk.d, x: jwk.x, y: jwk.y, ext: true }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   const header = b64u(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
-  const claims = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: env.VAPID_SUBJECT || "mailto:timers@example.com" })));
+  const claims = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 30 * 60, sub: env.VAPID_SUBJECT || "mailto:timers@example.com" })));
   const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(header + "." + claims));
   return `vapid t=${header}.${claims}.${b64u(sig)}, k=${env.VAPID_PUBLIC_KEY}`;
 }

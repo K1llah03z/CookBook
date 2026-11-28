@@ -1231,8 +1231,7 @@ async function enablePush() {
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) {
-      const { publicKey } = await (await fetch(PUSH + "/vapid")).json();
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(publicKey) });
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(await vapidKey()) });
     }
     S.pushOn = true; save();
     for (const t of T) if (!t.done && !t.paused) pushSync("schedule", t);
@@ -1251,13 +1250,70 @@ async function pushSync(op, t, subIn) {
     if (!sub) { S.pushOn = false; save(); return; }
     const body = { sub: sub.toJSON(), id: String(t.id) };
     if (op === "schedule") Object.assign(body, { end: Math.round(t.end), label: t.label });
-    const r = await fetch(PUSH + "/" + op, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    let r = await fetch(PUSH + "/" + op, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (r.status === 410 && !subIn) {                              // Apple/Google dropped this phone's push address: sign up again, once
+      const fresh = await resubscribe();
+      if (fresh) { body.sub = fresh.toJSON(); r = await fetch(PUSH + "/" + op, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+    }
     if (!r.ok) throw new Error("server " + r.status);
     t.pushed = op === "schedule"; save();
   } catch (e) {
     t.pushed = false;
     if (!pushWarned) { pushWarned = true; toast("No connection to the alert server. Alarm still rings while the app is open."); }
   }
+}
+let VKEY = null;
+if (PUSH && "PushManager" in window) fetch(PUSH + "/vapid").then(r => r.json()).then(j => { VKEY = j.publicKey; }).catch(() => {});
+const vapidKey = async () => VKEY || (VKEY = (await (await fetch(PUSH + "/vapid")).json()).publicKey);
+async function resubscribe() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const old = await reg.pushManager.getSubscription();
+    if (old) await old.unsubscribe().catch(() => {});
+    return await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(await vapidKey()) });
+  } catch (e) { console.warn(e); return null; }
+}
+let testWait = null;
+function checkAlerts() {
+  const rows = [];
+  const row = (ok, text, fix) => { rows.push(`<li style="margin:6px 0">${ok === true ? "✅" : ok === false ? "❌" : "⏳"} ${text}${fix ? `<div class="muted" style="font-size:13px;margin:2px 0 0 26px">${fix}</div>` : ""}</li>`); };
+  let box, closeIt;
+  const paint = done => { if (box) box.innerHTML = `<h3>Timer alert check</h3><ul style="list-style:none;padding:0;margin:0 0 12px">${rows.join("")}</ul>${done ? done : ""}<div class="row"><button class="btn" data-close>Close</button></div>`; };
+  closeIt = modal("<h3>Timer alert check</h3><p>Checking…</p>", el => { box = el; });
+  (async () => {
+    if (!PUSH) { row(false, "The alert server isn't set up for this site", "On your computer run <b>setup-push.ps1</b> once (see README). Until then, timers only ring while the app is open."); return paint(); }
+    if (isIOS && !isStandalone()) { row(false, "Opened in Safari, not from the Home Screen icon", "iPhone only sends lock-screen alerts to the Home Screen app. Close Safari and open the cookbook from its icon."); return paint(); }
+    row(true, isIOS ? "Opened from the Home Screen" : "Browser supports alerts");
+    const perm = "Notification" in window ? Notification.permission : "denied";
+    if (perm !== "granted") { row(false, "Notifications are not allowed", isIOS ? "iPhone Settings → Notifications → Easy Keto Carnivore → turn on <b>Allow Notifications</b>. Then tap <b>Repair</b>." : "Allow notifications for this app in your phone settings, then tap Repair."); return paint(`<p><button class="btn primary" id="chkFix">Repair</button></p>`); }
+    row(true, "Notifications allowed");
+    let sub = await pushSub();
+    if (!sub || !S.pushOn) { row(false, "Lock-screen alerts are not turned on for this phone", "Tap Repair to turn them on."); paint(`<p><button class="btn primary" id="chkFix">Repair</button></p>`); return; }
+    row(true, "Signed up for alerts");
+    const h = await fetch(PUSH + "/health").then(r => r.ok).catch(() => false);
+    if (!h) { row(false, "Can't reach the alert server", "Check your internet connection. If it keeps failing, run <b>publish.ps1 -Server</b> on your computer."); return paint(); }
+    row(true, "Alert server is reachable");
+    row(null, "Sending a test alert… (keep this screen open)"); paint();
+    let r = await fetch(PUSH + "/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sub: sub.toJSON() }) }).catch(() => null);
+    if (r && r.status === 410) { sub = await resubscribe(); r = sub ? await fetch(PUSH + "/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sub: sub.toJSON() }) }).catch(() => null) : null; }
+    rows.pop();
+    if (!r || !r.ok) { row(false, "The server wouldn't accept the test" + (r ? " (" + r.status + ")" : ""), "Tap Repair, then try again."); return paint(`<p><button class="btn primary" id="chkFix">Repair</button></p>`); }
+    const got = await new Promise(res => { testWait = res; setTimeout(() => res(false), 15000); });
+    testWait = null;
+    if (got) {
+      row(true, "Test alert arrived on this phone");
+      row(true, "Alerts are working", isIOS ? "If you still don't hear or see them when the phone is locked: iPhone Settings → Notifications → Easy Keto Carnivore → turn on <b>Lock Screen</b>, <b>Banners</b> and <b>Sounds</b>, and set Notification Delivery to <b>Immediate</b> (not Scheduled Summary). A Focus mode (Do Not Disturb, Sleep) also silences them unless you allow the app." : "If you don't hear them, check this app's notification sound and Do Not Disturb in your phone settings.");
+      return paint();
+    }
+    const st = await fetch(PUSH + "/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sub: sub.toJSON() }) }).then(x => x.json()).catch(() => ({}));
+    const code = st.last && st.last.status;
+    const why = code === 403 || code === 401 ? "Apple/Google rejected the server's key (" + code + "). Run <b>setup-push.ps1</b> again on your computer, then tap Repair on the phone." : code >= 200 && code < 300 ? "The server sent it and Apple/Google accepted it, but it didn't reach the app. Tap Repair. If it still fails, restart the phone." : code ? "Apple/Google answered " + code + ". Tap Repair and try again." : "The server hasn't sent it yet. Tap Repair and try again.";
+    row(false, "The test alert didn't arrive", why);
+    paint(`<p><button class="btn primary" id="chkFix">Repair</button></p>`);
+  })().finally(() => {
+    const f = box && $("#chkFix", box);
+    if (f) f.onclick = async () => { f.disabled = true; f.textContent = "Repairing…"; const ok = (await resubscribe()) && (await enablePush()); closeIt(); if (ok) { for (const t of T) if (!t.done && !t.paused) pushSync("schedule", t); checkAlerts(); } };
+  });
 }
 async function pushTest() {
   const sub = await pushSub();
@@ -1266,7 +1322,7 @@ async function pushTest() {
   toast(r && r.ok ? "Test alert on its way. Lock your phone to see it." : "Couldn't reach the alert server");
 }
 if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => {
-  if (e.data && e.data.type === "timer-pushed") { const t = T.find(x => String(x.id) === String(e.data.id)); if (t) { t.notified = true; save(); } }
+  if (e.data && e.data.type === "timer-pushed") { if (testWait && String(e.data.id).startsWith("test-")) testWait(true); const t = T.find(x => String(x.id) === String(e.data.id)); if (t) { t.notified = true; save(); } }
 });
 // If the phone dropped the subscription (or notifications were turned off), stop pretending alerts are on.
 if (S.pushOn) pushSub().then(sub => { if (!sub || Notification.permission !== "granted") { S.pushOn = false; save(); } }).catch(() => {});
@@ -2147,8 +2203,8 @@ function viewSettings() {
       <button class="btn" id="updCheck">Check for updates</button></div>
     <div class="box"><h3>Timer alerts</h3>
       ${!PUSH ? `<p class="muted" style="margin:0">Timers alert you while the app is open. To get alerts even when it's closed, run <b>setup-push.ps1</b> once (see README).</p>`
-        : S.pushOn ? `<p style="margin-top:0">🔔 On for this device. Alerts arrive on the lock screen even when the app is closed.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="pTest">Send a test alert</button><button class="btn" id="pOff">Turn off</button></div>`
-        : `<p style="margin-top:0">Get timer alerts on your lock screen even when the app is closed.${isIOS ? " On iPhone, add the cookbook to your Home Screen and open it from there first." : ""}</p><button class="btn primary" id="pOn">🔔 Turn on lock-screen alerts</button>`}
+        : S.pushOn ? `<p style="margin-top:0">🔔 On for this device. Alerts arrive on the lock screen even when the app is closed.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="pCheck">Check timer alerts</button><button class="btn" id="pTest">Send a test alert</button><button class="btn" id="pOff">Turn off</button></div>`
+        : `<p style="margin-top:0">Get timer alerts on your lock screen even when the app is closed.${isIOS ? " On iPhone, add the cookbook to your Home Screen and open it from there first." : ""}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="pOn">🔔 Turn on lock-screen alerts</button><button class="btn" id="pCheck">Check timer alerts</button></div>`}
     </div>
     <div class="box"><h3>Daily goals (used by the meal planner)</h3>
       <div class="goals">${[["kcal", "Calories"], ["p", "Protein (g)"], ["f", "Fat (g)"], ["c", "Net carbs (g)"]].map(([k, l]) => `<label>${l}<input class="inp" type="number" min="0" data-goal="${k}" value="${g[k]}"></label>`).join("")}</div></div>
@@ -2169,6 +2225,7 @@ function viewSettings() {
   if ($("#pOn")) $("#pOn").onclick = async () => { await enablePush(); viewSettings(); };
   if ($("#pOff")) $("#pOff").onclick = async () => { await disablePush(); viewSettings(); };
   if ($("#pTest")) $("#pTest").onclick = pushTest;
+  if ($("#pCheck")) $("#pCheck").onclick = checkAlerts;
   $$("[data-goal]").forEach(i => i.onchange = () => { S.goals[i.dataset.goal] = Math.max(1, +i.value || 1); save(); toast("Goal saved"); });
   $$("[data-th]").forEach(b => b.onclick = () => { S.theme = b.dataset.th || null; applyTheme(); save(); viewSettings(); });
   $$("[data-pics]").forEach(b => b.onclick = () => { S.pics = b.dataset.pics === "on"; save(); viewSettings(); });
