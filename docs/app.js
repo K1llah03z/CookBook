@@ -2170,6 +2170,7 @@ function tempsModal() {
     <table class="temps">${GUIDE_TEMPS.map(([a, b], i) => `<tr${i === 1 ? ' class="sub"' : ""}><td>${a}</td><td>${b}</td></tr>`).join("")}</table>
     <h3 style="margin-top:16px">🥩 Doneness for steaks, chops and roasts</h3>
     <table class="temps"><tr><td><b>Level</b></td><td><b>Pull at</b></td><td><b>After resting</b></td></tr>${DONENESS.whole.levels.map(l => `<tr><td>${l[1]}</td><td>${l[2]}°F</td><td>${l[3]}°F</td></tr>`).join("")}</table>
+    <p style="font-size:13.5px;margin:8px 0 0">Take the meat off the heat at the <b>Pull at</b> temperature. It keeps cooking while it rests and reaches the <b>After resting</b> temperature in 5–10 minutes.</p>
     <p class="muted" style="font-size:13px">Check the thickest part with an instant-read thermometer, away from the bone.</p>
     <div class="row"><a class="btn" href="#/guide" data-close>Full guide</a><button class="btn primary" data-close>Close</button></div>`);
 }
@@ -2187,6 +2188,7 @@ function viewGuide() {
       <p class="muted" style="font-size:13px;margin-bottom:0">Check the thickest part with an instant-read thermometer, away from the bone.</p></div>
     <div class="box"><h3>🥩 Doneness for steaks, chops and roasts</h3>
       <table class="temps"><tr><td><b>Level</b></td><td><b>Pull at</b></td><td><b>After resting</b></td></tr>${DONENESS.whole.levels.map(l => `<tr><td>${l[1]}<br><span class="muted" style="font-size:12.5px">${esc(l[4])}</span></td><td>${l[2]}°F</td><td>${l[3]}°F</td></tr>`).join("")}</table>
+      <p style="font-size:13.5px;margin:8px 0 0">Take the meat off the heat at the <b>Pull at</b> temperature. It keeps cooking while it rests and reaches the <b>After resting</b> temperature in 5–10 minutes.</p>
       <p class="muted" style="font-size:13px;margin-bottom:0">Pork chops and loin: 145°F (faint pink) to 160°F (well done). Steaks, chops, and roasts start at medium-well. Pick a different doneness on any of them and the steps update; the app remembers your choice.</p></div>
     <div class="box"><h3>🥚 Raw and lightly cooked eggs</h3>
       <p style="margin:0">A few recipes use raw or lightly cooked yolks (mayo, hollandaise, some desserts). Use pasteurized eggs for children, pregnant women, older adults, or anyone with a weak immune system.</p></div>
