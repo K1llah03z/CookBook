@@ -1098,7 +1098,7 @@ function viewRecipe(id) {
         <h3 style="color:${c}">Ingredients</h3>
         <div class="scaler">Servings <button id="sMinus" aria-label="Fewer servings">−</button><b id="sNum">${serv}</b><button id="sPlus" aria-label="More servings">+</button>${k !== 1 ? `<button class="btn sm" id="sReset" style="border-radius:8px;width:auto;height:auto">Reset</button>` : ""}</div>
         <ul class="ings">${r.g.map((g, i) => { const s = scaleLine(g, k); return `<li><input type="checkbox" id="g${i}" aria-label="Got it"><span>${s.q ? `<span class="q">${esc(s.q)}</span> ` : ""}${esc(s.rest)}${r._ka && r._ka.has(i) ? ' <span class="kbadge">keto</span>' : ""}</span></li>`; }).join("")}</ul>
-        ${(() => { const st = safeTemps(r); return st.length ? `<div class="safe"><b>🌡️ Safe temp</b>${st.map(x => `<span>${esc(x)}</span>`).join("")}<a href="#/guide">All temperatures ›</a></div>` : ""; })()}
+        ${(() => { const st = safeTemps(r); return st.length ? `<div class="safe"><b>🌡️ Safe temp</b>${st.map(x => `<span>${esc(x)}</span>`).join("")}<a href="#/guide" data-temps>All temperatures ›</a></div>` : ""; })()}
         ${k !== 1 ? `<p class="muted" style="font-size:12.5px;margin:8px 0 0">Amounts scaled ×${(+k.toFixed(2))}. Cook times stay about the same; larger roasts may need longer.</p>` : ""}
       </div>
       <div>
@@ -2165,6 +2165,18 @@ function safeTemps(r) {
   return [...out.values()];
 }
 const GUIDE_TEMPS = [["Beef, lamb, and game steaks and roasts", "145°F (USDA)"], ["Medium-rare, if you choose it", "130 to 135°F"], ["Pork chops, loin, and tenderloin (rest 3 min)", "145°F"], ["Ground beef, pork, lamb, and game; sausage", "160°F"], ["Chicken, turkey, duck legs, and all ground poultry", "165°F"], ["Pulled pork, brisket, and shredded roasts", "195 to 203°F"]];
+function tempsModal() {
+  modal(`<h3>🌡️ Safe internal temperatures</h3>
+    <table class="temps">${GUIDE_TEMPS.map(([a, b], i) => `<tr${i === 1 ? ' class="sub"' : ""}><td>${a}</td><td>${b}</td></tr>`).join("")}</table>
+    <h3 style="margin-top:16px">🥩 Doneness for steaks, chops and roasts</h3>
+    <table class="temps"><tr><td><b>Level</b></td><td><b>Pull at</b></td><td><b>After resting</b></td></tr>${DONENESS.whole.levels.map(l => `<tr><td>${l[1]}</td><td>${l[2]}°F</td><td>${l[3]}°F</td></tr>`).join("")}</table>
+    <p class="muted" style="font-size:13px">Check the thickest part with an instant-read thermometer, away from the bone.</p>
+    <div class="row"><a class="btn" href="#/guide" data-close>Full guide</a><button class="btn primary" data-close>Close</button></div>`);
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-temps]"); if (!a) return;
+  e.preventDefault(); tempsModal();
+});
 function viewGuide() {
   setTab("");
   app.innerHTML = `<div class="settings guide">
